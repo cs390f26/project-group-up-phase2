@@ -14,7 +14,7 @@ from pathlib import Path
 
 from findatime.db import DatabaseUnavailableError, EventStorage
 from findatime.event_types import EventData
-from findatime.settings import ensure_settings
+from findatime.settings import local_settings
 
 SAMPLE_FILE = Path(__file__).with_name("sample_data.json")
 
@@ -25,7 +25,7 @@ def main() -> None:
                         help="delete every existing event before loading the samples")
     args = parser.parse_args()
 
-    settings = ensure_settings()
+    settings = local_settings()
     storage = EventStorage(
         table_name=settings["EVENTS_TABLE_NAME"],
         region_name=settings["AWS_DEFAULT_REGION"],

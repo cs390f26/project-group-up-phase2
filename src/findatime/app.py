@@ -77,7 +77,7 @@ def create_app(app_logic: Optional[FindATimeApp] = None) -> Flask:
         app_logic = FindATimeApp(_storage_from_settings())
 
     app = Flask(__name__, static_folder=None)
-    CORS(app, origins=["http://localhost:8080", "http://127.0.0.1:8080"])
+    CORS(app, origins=ensure_settings()["CORS_ORIGINS"])
 
     # Reject request bodies over 64 KB with 413 (a real event is a few hundred bytes).
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
@@ -164,9 +164,7 @@ def launch() -> Flask:
         storage.ping()
     except DatabaseUnavailableError as exc:
         raise RuntimeError(
-            "Database not reachable. Is DynamoDB Local running? "
-            "Is the Events table created (python scripts/create_table.py)? "
-            f"Details: {exc}"
+            f"Database not reachable. Check the DynamoDB region, table and access. Details: {exc}"
         ) from exc
     return create_app(FindATimeApp(storage))
 
@@ -177,4 +175,4 @@ if __name__ == "__main__":
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)
-    app.run(debug=True, port=5001)
+    app.run(debug=ensure_settings()["APP_ENV"] == "development", port=5001)

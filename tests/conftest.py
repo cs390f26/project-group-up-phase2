@@ -13,13 +13,13 @@ import pytest
 from findatime.app import create_app
 from findatime.app_logic import FindATimeApp
 from findatime.db import EventStorage
-from findatime.settings import ensure_settings
+from findatime.settings import local_settings
 
 
 @pytest.fixture
 def store():
     """An EventStorage connected to the Events table, emptied before the test."""
-    settings = ensure_settings()
+    settings = local_settings()
     storage = EventStorage(
         table_name=settings["EVENTS_TABLE_NAME"],
         region_name=settings["AWS_DEFAULT_REGION"],
@@ -46,7 +46,7 @@ def client(app_logic):
 @pytest.fixture
 def missing_table_store():
     """An EventStorage whose table does not exist, to test "database unavailable" paths."""
-    settings = ensure_settings()
+    settings = local_settings()
     return EventStorage(
         table_name="TableThatDoesNotExist",
         region_name=settings["AWS_DEFAULT_REGION"],
