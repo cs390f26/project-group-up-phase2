@@ -199,12 +199,12 @@
 
   <header>
     <div>
-      <h1><a href="/" style="color:inherit;text-decoration:none">Find a Time</a></h1>
+      <h1><a href="index.html" style="color:inherit;text-decoration:none">Find a Time</a></h1>
       <p class="subtitle">Propose a plan. Cast your availability. See the results.</p>
     </div>
     <div class="nav">
-      <a href="/" class="btn btn-secondary">All events</a>
-      <a href="/create" class="btn">Create event</a>
+      <a href="index.html" class="btn btn-secondary">All events</a>
+      <a href="create_event.html" class="btn">Create event</a>
     </div>
   </header>
 
@@ -232,8 +232,9 @@
     <p id="response-error" role="alert" style="color:#a4433a;"></p>
   </div>
 
+<script src="config.js"></script>
 <script>
-// The event id comes from the URL: /respond?id=ev_123
+// The event id comes from the URL: respond.html?id=ev_123
 const eventId = new URLSearchParams(window.location.search).get("id");
 const pageError = document.getElementById("page-error");
 const card = document.getElementById("respond-card");
@@ -262,7 +263,7 @@ async function loadEvent() {
   if (!eventId) return showPageError("Missing event id.");
 
   // GET /events/<id>: event details and slots (no tallies on this page)
-  const response = await fetch("/events/" + encodeURIComponent(eventId));
+  const response = await fetch(DEPLOY_URL + "/events/" + encodeURIComponent(eventId));
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     return showPageError((data.error && data.error.message) || "Event not found.");
@@ -307,7 +308,7 @@ submitButton.addEventListener("click", async () => {
   submitButton.disabled = true;
   try {
     // POST /events/<id>/responses: record the response
-    const response = await fetch("/events/" + encodeURIComponent(eventId) + "/responses", {
+    const response = await fetch(DEPLOY_URL + "/events/" + encodeURIComponent(eventId) + "/responses", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ responderName, selectedSlotIds }),
@@ -317,7 +318,7 @@ submitButton.addEventListener("click", async () => {
       responseError.textContent = (result.error && result.error.message) || "Could not submit response.";
       return;
     }
-    window.location.href = "/results?id=" + encodeURIComponent(eventId);
+    window.location.href = "results.html?id=" + encodeURIComponent(eventId);
   } catch (error) {
     responseError.textContent = "Unable to submit your response.";
   } finally {

@@ -1,4 +1,4 @@
-# Find-a-Time (Monolith)
+# Find-a-Time
 
 A scheduling poll app for finding a meeting time that works for a group.
 
@@ -9,18 +9,18 @@ best time.
 
 ## Screens
 
-1. **Events list** (`/`): all events, newest first, with response counts
-2. **Create event** (`/events/new`)
-3. **Respond** (`/events/<id>`): enter your name and pick time slots
-4. **Results** (`/events/<id>/results/view`): tallies, names, and the best time
+1. **Events list** (`index.html`): all events, newest first, with response counts
+2. **Create event** (`create_event.html`)
+3. **Respond** (`respond.html?id=<id>`): enter your name and pick time slots
+4. **Results** (`results.html?id=<id>`): tallies, names, and the best time
 
 ## Architecture
 
 ```
-browser → Flask (app.py) → business logic (app_logic.py) → storage (db.py) → DynamoDB Local
+browser (ui/) → Flask (app.py) → business logic (app_logic.py) → storage (db.py) → DynamoDB Local
 ```
 
-- **Flask layer** (`app.py`): HTML pages and the JSON API
+- **Flask layer** (`app.py`): JSON API and health endpoint
 - **Business layer** (`app_logic.py`): validation and rules
 - **Database layer** (`db.py`, `event_types.py`): reads and writes DynamoDB
 

@@ -13,18 +13,37 @@ def create(client, title="Test", slots=TWO_SLOTS, **extra):
     return client.post("/events", json={"title": title, "timeSlots": slots, **extra})
 
 
-# --- pages (static shells that load data with JavaScript) ---
+# --- Static UI and cross-origin API requests ---
+
+UI_ORIGIN = "http://localhost:8080"
+
 
 @pytest.mark.parametrize("path", ["/", "/create", "/respond", "/results"])
-def test_pages_are_served(client, path):
-    assert client.get(path).status_code == 200
+def test_flask_does_not_serve_pages(client, path):
+    assert client.get(path).status_code == 404
 
 
-def test_home_page_loads_events_with_javascript(client):
-    home = client.get("/").data.decode()
-    assert 'fetch("/events")' in home
-    assert '"/respond?id="' in home
-    assert '"/results?id="' in home
+def test_cross_origin_events(client):
+    response = client.get("/events", headers={"Origin": UI_ORIGIN})
+    assert response.status_code == 200
+    assert response.get_json() == {"events": []}
+    assert response.headers["Access-Control-Allow-Origin"] == UI_ORIGIN
+
+
+@pytest.mark.parametrize("path", ["/events", "/events/example/responses"])
+def test_json_post_preflight(client, path):
+    response = client.options(
+        path,
+        headers={
+            "Origin": UI_ORIGIN,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["Access-Control-Allow-Origin"] == UI_ORIGIN
+    assert "POST" in response.headers["Access-Control-Allow-Methods"]
+    assert "content-type" in response.headers["Access-Control-Allow-Headers"].lower()
 
 
 # --- health ---

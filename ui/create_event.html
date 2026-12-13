@@ -242,13 +242,14 @@
     <p id="form-error" role="alert" style="color:#a4433a;"></p>
 
     <div class="actions">
-      <a href="/" class="btn btn-secondary">Cancel</a>
+      <a href="index.html" class="btn btn-secondary">Cancel</a>
       <button type="submit" class="btn">Create</button>
     </div>
   </form>
 </div>
 
 
+<script src="config.js"></script>
 <script>
 const slotsContainer = document.getElementById("time-slots");
 const addButton = document.getElementById("add-slot");
@@ -351,7 +352,7 @@ timeSlots.push({
   }
 
   try {
-    const response = await fetch("/events", {
+    const response = await fetch(DEPLOY_URL + "/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
@@ -364,7 +365,7 @@ timeSlots.push({
       return;
     }
 
-    window.location.href = `/respond?id=${encodeURIComponent(result.id)}`;
+    window.location.href = `respond.html?id=${encodeURIComponent(result.id)}`;
   } catch (error) {
     errorBox.textContent = "Unable to connect to the server.";
   }

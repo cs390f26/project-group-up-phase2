@@ -1,7 +1,8 @@
 import sys
 from typing import Optional
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, request
+from flask_cors import CORS
 
 from findatime.app_logic import (
     FindATimeApp,
@@ -15,9 +16,6 @@ from findatime.settings import ensure_settings
 
 # This is the API layer: it only handles HTTP. It reads the request, calls the
 # application layer (FindATimeApp), and turns the result into JSON.
-#
-# The HTML pages are static shells. Each page's JavaScript calls the JSON API
-# below (fetch) and builds the page from the response.
 
 
 def _error(code: str, message: str, status: int):
@@ -78,29 +76,11 @@ def create_app(app_logic: Optional[FindATimeApp] = None) -> Flask:
     if app_logic is None:
         app_logic = FindATimeApp(_storage_from_settings())
 
-    app = Flask(__name__)
+    app = Flask(__name__, static_folder=None)
+    CORS(app, origins=["http://localhost:8080", "http://127.0.0.1:8080"])
+
     # Reject request bodies over 64 KB with 413 (a real event is a few hundred bytes).
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
-
-    # --- HTML pages (static; JavaScript loads the data from the API) ---
-
-    @app.get("/")
-    def index_page():
-        return render_template("events.html")
-
-    @app.get("/create")
-    def create_page():
-        return render_template("create_event.html")
-
-    @app.get("/respond")
-    def respond_page():
-        return render_template("respond.html")
-
-    @app.get("/results")
-    def results_page():
-        return render_template("results.html")
-
-    # --- JSON API (see opneapi.yaml in the specs repo) ---
 
     @app.get("/health")
     def health():

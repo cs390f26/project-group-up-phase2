@@ -142,12 +142,12 @@
 
   <header>
     <div>
-      <h1><a href="/" style="color:inherit;text-decoration:none">Find a Time</a></h1>
+      <h1><a href="index.html" style="color:inherit;text-decoration:none">Find a Time</a></h1>
       <p class="subtitle">Propose a plan. Cast your availability. See the results.</p>
     </div>
     <div class="nav">
-      <a href="/" class="btn btn-secondary">All events</a>
-      <a href="/create" class="btn">Create event</a>
+      <a href="index.html" class="btn btn-secondary">All events</a>
+      <a href="create_event.html" class="btn">Create event</a>
     </div>
   </header>
 
@@ -167,8 +167,9 @@
     <a id="respond-link" class="footer-link">Respond or change your response</a>
   </div>
 
+<script src="config.js"></script>
 <script>
-// The event id comes from the URL: /results?id=ev_123
+// The event id comes from the URL: results.html?id=ev_123
 const eventId = new URLSearchParams(window.location.search).get("id");
 const pageError = document.getElementById("page-error");
 const card = document.getElementById("results-card");
@@ -188,7 +189,7 @@ async function loadResults() {
   if (!eventId) return showPageError("Missing event id.");
 
   // GET /events/<id>/results: tallies, names, and the best time(s)
-  const response = await fetch("/events/" + encodeURIComponent(eventId) + "/results");
+  const response = await fetch(DEPLOY_URL + "/events/" + encodeURIComponent(eventId) + "/results");
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     return showPageError((data.error && data.error.message) || "Event not found.");
@@ -198,7 +199,7 @@ async function loadResults() {
   document.getElementById("title").textContent = data.title;
   document.getElementById("notes").textContent = data.notes || "";
   document.getElementById("total").textContent = responsesLabel(data.attendeeCount);
-  document.getElementById("respond-link").href = "/respond?id=" + encodeURIComponent(eventId);
+  document.getElementById("respond-link").href = "respond.html?id=" + encodeURIComponent(eventId);
 
   resultList.replaceChildren();
   for (const slot of data.timeSlots) {

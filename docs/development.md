@@ -5,7 +5,7 @@ How to run Find-a-Time on your own computer (macOS or Linux).
 The app has three parts, all running locally:
 
 ```
-browser  -->  Flask app (port 5001)  -->  DynamoDB Local (port 8000)
+browser (static pages on port 8080)  -->  Flask app (port 5001)  -->  DynamoDB Local (port 8000)
 ```
 
 ## Prerequisites
@@ -85,7 +85,14 @@ To start completely from scratch instead, stop DynamoDB Local, delete
 python src/findatime/app.py
 ```
 
-Open <http://localhost:5001>. Flask runs in debug mode, so it reloads when you save a file.
+In another terminal, serve the static pages from the repository root.
+
+```bash
+python -m http.server 8080 --directory ui
+```
+
+Open <http://localhost:8080>. The pages use `ui/config.js` to call the API at
+<http://localhost:5001>. Flask runs in debug mode, so it reloads when you save a file.
 (Port 5001 is used because macOS's AirPlay Receiver often occupies port 5000.)
 
 ## 6. Run the tests
@@ -114,12 +121,12 @@ The app reads these environment variables (defaults in `src/findatime/settings.p
 
 ```
 src/findatime/
-  app.py          Flask layer: routes, HTML pages, JSON API
+  app.py          Flask layer: JSON API and health endpoint
   app_logic.py    Business layer: validation and rules (FindATimeApp)
   db.py           Database layer: reads/writes DynamoDB (EventStorage)
   event_types.py  EventData and conversion to/from DynamoDB items
   settings.py     Environment configuration
-  templates/      HTML pages
+ui/               Static pages and API configuration
 scripts/          create_table.py, seed_data.py, sample_data.json
 tests/            pytest tests
 deploy/           EC2 user data script and systemd service files
