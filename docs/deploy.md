@@ -1,115 +1,176 @@
-# Deployment Guide
+# Phase 2 API deployment
 
-Find-a-Time is deployed as a **monolith on a single EC2 instance**: the web server
-(gunicorn running Flask) and the database (DynamoDB Local) both run on the same machine.
+**Pending** — AWS deployment, static website publication and load testing.
+The following commands are for a future authorized lab session. Run them from
+the Phase 2 repository root in Bash with AWS CLI v2 and an active Learner Lab
+session. Local development still follows [development.md](development.md).
 
-```
-browser --HTTP:80--> gunicorn + Flask app --localhost:8000--> DynamoDB Local
-                     (findatime.service)                     (dynamodb-local.service)
-                     |__________________ one EC2 instance __________________|
-```
-
-The whole setup is automated by [`deploy/userdata.sh`](../deploy/userdata.sh), which EC2
-runs once when the instance first boots. No SSH is needed to deploy.
-
-## Launch the instance (AWS web console)
-
-1. Open **EC2 → Instances → Launch instances**.
-2. **Name:** `find-a-time` (any name works).
-3. **Application and OS Images (AMI):** **Amazon Linux 2023** (64-bit x86).
-   The script uses `dnf` and Amazon's Java package, so other AMIs will not work.
-4. **Instance type:** `t2.micro` or `t3.micro` (free tier). Use `t3.small` if it feels slow;
-   DynamoDB Local runs on Java and likes memory.
-5. **Key pair:** choose an existing key pair or create one. Only needed if you want to SSH in.
-6. **Network settings → Firewall (security group):** create a security group with:
-   - **Allow HTTP traffic from the internet** (port 80): so browsers can reach the app
-   - **Allow SSH traffic** (port 22): optional, for troubleshooting
-
-   Do **not** open port 8000. The database should only be reachable from inside the instance.
-7. **Advanced details → User data:** paste the entire contents of `deploy/userdata.sh`.
-8. Click **Launch instance**.
-
-No IAM role, DynamoDB table, or AWS keys need to be created in the console: the database
-is DynamoDB Local running on the instance itself.
-
-## Open the app
-
-Setup takes about **3–5 minutes** after the instance shows "Running". Then open:
-
-```
-http://<Public IPv4 address>
+```text
+Browser -> public ALB on HTTP 80 -> Gunicorn on TCP 5001 -> regional DynamoDB
 ```
 
-Use `http://` (not https). You should see the four sample events.
+The [template](../deploy/cloudformation.yaml) owns the API and database.
+The website bucket is independent. This stack never creates or deletes it.
+Once the API is healthy, a later step will configure the UI with the API URL,
+publish ui/ separately to S3, verify browser CORS, and load-test scaling.
+Use HTTP only for non-sensitive lab data. An HTTPS page cannot normally call
+this HTTP API because browsers block mixed content.
 
-**Optional, Elastic IP / domain:** under **EC2 → Elastic IPs**, select an Elastic IP,
-then **Actions → Associate Elastic IP address**, and pick the instance. The app is then
-reachable at that fixed IP, or at a domain whose DNS A record points to it.
+## Prerequisites and parameters
 
-## What `userdata.sh` does
+- Use a lab-approved region, an existing VPC with DNS enabled and two public
+  subnets in different Availability Zones. Use /27 or larger subnets with at
+  least eight free addresses each. Both need an active 0.0.0.0/0 route to an
+  attached Internet Gateway. Check network ACLs allow HTTP, API traffic,
+  outbound HTTPS and return traffic on ephemeral ports. The launch template
+  assigns public IPv4 addresses even if the subnet default is off. Default
+  security group egress allows package downloads, GitHub, PyPI and DynamoDB.
+- Confirm the lab allows CloudFormation, EC2, Auto Scaling, ALB, CloudWatch,
+  SSM public parameter reads, DynamoDB and passing the existing profile role.
+  The role needs DescribeTable, GetItem, Scan, PutItem and UpdateItem on the
+  selected table. Check service-linked roles and lab quotas if creation fails.
+  No IAM resources are defined here.
+- Publish and review the Phase 2 revision before launch. It must be publicly
+  readable without a token and include the managed installer and service.
+  The selected code runs during root provisioning. Use a trusted full SHA
+  for consistent scaling. The Step 4 revision alone lacks this installer.
+- Choose an unused table name. CloudFormation cannot adopt an existing Events
+  table through this deployment. Plan the exact S3 website origin in advance.
 
-The script runs as root on first boot. Each step is commented in the file.
+| Parameter | Value |
+| --- | --- |
+| VpcId | Required existing VPC |
+| PublicSubnetA, PublicSubnetB | Required public subnets as described above |
+| WebsiteOrigin | Required scheme and hostname only, no path or trailing slash |
+| InstanceType | t3.micro, use a lab-approved x86_64 type |
+| AmiId | SSM parameter name, default /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 |
+| KeyName | Existing regional key pair, default vockey |
+| InstanceProfileName | Existing profile name, default LabInstanceProfile |
+| AdminCidr | Empty disables SSH. Optional administrator IPv4 address with /32 |
+| RepositoryUrl | https://github.com/cs390f26/project-group-up-phase2.git |
+| GitRef | phase2-development or full commit SHA |
+| TableName | Events |
 
-1. **Installs system packages:** Python 3.11, git, and Java 21 (needed by DynamoDB Local).
-2. **Installs the app:** clones this repository into `/home/ec2-user/find-a-time-monolith`,
-   creates a virtual environment, and installs `requirements.txt` and the package (`pip install -e .`).
-3. **Installs the database:** downloads DynamoDB Local into `/opt/dynamodb-local`.
-   Data is stored in `/var/lib/dynamodb-local`.
-4. **Starts the database:** copies the systemd unit files from `deploy/` into
-   `/etc/systemd/system/` and starts `dynamodb-local`, then waits until it answers on port 8000.
-5. **Creates the table and loads sample data:** runs `scripts/create_table.py` and
-   `scripts/seed_data.py`.
-6. **Starts the web server:** starts `findatime` (gunicorn on port 80).
-
-Both services are **enabled**, so systemd starts them again automatically after a reboot,
-and restarts them if they crash.
-
-### The systemd services
-
-| Service | File | Runs |
-| --- | --- | --- |
-| `dynamodb-local` | `deploy/dynamodb-local.service` | `java -jar DynamoDBLocal.jar -sharedDb -dbPath /var/lib/dynamodb-local -port 8000` |
-| `findatime` | `deploy/findatime.service` | `gunicorn -w 2 -b 0.0.0.0:80 "findatime.app:create_app()"` |
-
-- `-w 2`: two gunicorn worker processes handle requests in parallel.
-- `"findatime.app:create_app()"`: gunicorn imports `src/findatime/app.py` and calls `create_app()`.
-- `AmbientCapabilities=CAP_NET_BIND_SERVICE` lets `ec2-user` use port 80 without running as root.
-- `findatime` sets `DYNAMODB_ENDPOINT_URL=http://localhost:8000` and placeholder AWS credentials
-  (`local`/`local`): DynamoDB Local ignores them, but boto3 requires some to be set.
-
-## Troubleshooting (SSH)
+## Identify the VPC and verify routing
 
 ```bash
-ssh -i <your-key>.pem ec2-user@<Public IPv4 address>
-
-# Did userdata.sh finish? The last line should be "Find-a-Time is running on port 80."
-sudo tail -50 /var/log/cloud-init-output.log
-
-# Are both services running?
-sudo systemctl status dynamodb-local findatime
-
-# Recent log output from the web app
-sudo journalctl -u findatime -n 50
+export AWS_DEFAULT_REGION=us-east-1
+STACK=findatime-api
+aws sts get-caller-identity
+aws ec2 describe-vpcs --query 'Vpcs[].[VpcId,CidrBlock,IsDefault]' --output table
+read -rp 'VPC ID: ' VPC
+aws ec2 describe-vpc-attribute --vpc-id "$VPC" --attribute enableDnsSupport
+aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC" \
+  --query 'Subnets[].[SubnetId,AvailabilityZone,CidrBlock,AvailableIpAddressCount]' --output table
+aws ec2 describe-route-tables --filters "Name=vpc-id,Values=$VPC" \
+  --query 'RouteTables[].{ID:RouteTableId,Associations:Associations[].[SubnetId,Main],Routes:Routes[].[DestinationCidrBlock,GatewayId,State]}'
+aws ec2 describe-internet-gateways --filters "Name=attachment.vpc-id,Values=$VPC"
+aws ec2 describe-key-pairs --key-names vockey
+aws iam get-instance-profile --instance-profile-name LabInstanceProfile
 ```
 
-If SSH warns **"REMOTE HOST IDENTIFICATION HAS CHANGED"** after moving an Elastic IP to a new
-instance, remove the old fingerprint with `ssh-keygen -R <ip>` and connect again.
+Match each subnet to its explicit route table or the VPC main table if there
+is no explicit association. Check for an active default route to the attached
+igw before selecting the subnets. Public IP assignment alone is insufficient.
 
-## Updating a running instance
+## Deploy the API and database
 
-After pushing new code to GitHub:
+Run after the selected commit is available on public GitHub. Verify the local
+checkout is clean and matches the published revision. The command uses the
+template defaults for the repository, profile, AMI, key pair and instance type.
 
 ```bash
-cd ~/find-a-time-monolith
-git pull
-sudo systemctl restart findatime
+read -rp 'First public subnet ID: ' SUBNET_A
+read -rp 'Second public subnet ID: ' SUBNET_B
+read -rp 'S3 website origin including http://: ' ORIGIN
+REF=$(git rev-parse HEAD)
+aws cloudformation deploy \
+  --stack-name "$STACK" \
+  --template-file deploy/cloudformation.yaml \
+  --parameter-overrides VpcId="$VPC" PublicSubnetA="$SUBNET_A" \
+    PublicSubnetB="$SUBNET_B" WebsiteOrigin="$ORIGIN" GitRef="$REF" TableName=Events
 ```
 
-To reset the data to the four sample events:
+For optional SSH, append AdminCidr with your own public IPv4 /32 to the
+parameter overrides. Keep the matching key outside the repository.
+A changed GitRef produces a launch template version and rolling replacement.
+Moving a branch without changing a parameter does not trigger an update.
+
+## Inspect outputs and verify readiness
+
+Stack completion alone does not prove that cloud-init finished. Allow several
+minutes and check both the targets and the API.
 
 ```bash
-cd ~/find-a-time-monolith
-AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local .venv/bin/python scripts/seed_data.py --reset
+aws cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].Outputs' --output table
+stack_output() {
+  aws cloudformation describe-stacks --stack-name "$STACK" \
+    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" --output text
+}
+API=$(stack_output ApiBaseUrl)
+ASG=$(stack_output AutoScalingGroupName)
+TG=$(stack_output TargetGroupArn)
+echo "$API"
+ALB=$(aws cloudformation describe-stack-resource --stack-name "$STACK" \
+  --logical-resource-id ApiLoadBalancer --query StackResourceDetail.PhysicalResourceId --output text)
+aws elbv2 describe-load-balancers --load-balancer-arns "$ALB"
+aws elbv2 describe-listeners --load-balancer-arn "$ALB"
+aws elbv2 describe-target-health --target-group-arn "$TG"
+aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG"
+aws autoscaling describe-policies --auto-scaling-group-name "$ASG"
+curl -i -H "Origin: $ORIGIN" "$API/health"
 ```
 
-(Alternatively, terminate the instance and launch a new one: `userdata.sh` rebuilds everything.)
+Expect healthy targets, HTTP 200, `{"status":"ok"}` and the configured origin
+in Access-Control-Allow-Origin. The endpoint checks DynamoDB table status.
+The group starts with one instance, scales from one to three at 50% average
+CPU and uses detailed monitoring. Warm-up and ELB health grace are each 300
+seconds. One instance provides no redundancy during a failure.
+
+## Diagnose startup
+
+```bash
+aws cloudformation describe-stack-events --stack-name "$STACK" --max-items 25
+aws autoscaling describe-scaling-activities --auto-scaling-group-name "$ASG" --max-items 10
+aws ec2 describe-instances --filters "Name=tag:aws:autoscaling:groupName,Values=$ASG" \
+  --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress,State.Name]' --output table
+read -rp 'Instance ID: ' INSTANCE
+aws ec2 get-console-output --instance-id "$INSTANCE" --latest --query Output --output text
+```
+
+Use Session Manager if the lab profile permits it, or SSH as ec2-user if
+AdminCidr was enabled. On the instance run
+
+```bash
+sudo cloud-init status --long
+sudo tail -n 120 /var/log/cloud-init-output.log
+sudo systemctl status findatime.service --no-pager
+sudo journalctl -u findatime.service -b -n 100 --no-pager
+curl -i http://127.0.0.1:5001/health
+```
+
+The template installs Git and checks out GitRef once under /opt/findatime.
+It checks the managed installer marker before executing the checkout's
+[userdata.sh](../deploy/userdata.sh). This avoids duplicating the installer
+and prevents running the old monolith script. Keep the marker in place.
+The script installs Python 3.11 and the project from pyproject.toml in a
+virtual environment, writes /etc/findatime.env and starts two non-root
+Gunicorn workers. All instances receive APP_ENV=production, AWS_DEFAULT_REGION,
+EVENTS_TABLE_NAME and CORS_ORIGINS. CloudFormation creates the table first.
+No instance seeds data or starts a local database or website.
+
+For download failures check public repository visibility, revision, DNS,
+routes and outbound connectivity. For worker failures check the journal,
+profile permissions, table name and region. If local health succeeds but
+targets fail, check the ALB security group source, TCP 5001 and subnet ACLs.
+
+## Tear down
+
+**Deleting this stack permanently deletes its DynamoDB table and all event
+data.** Save any needed data first. Verify the account, region and stack.
+The independent S3 website remains and may continue incurring charges.
+
+```bash
+aws cloudformation delete-stack --stack-name "$STACK"
+aws cloudformation wait stack-delete-complete --stack-name "$STACK"
+```

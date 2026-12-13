@@ -1,0 +1,218 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Find-a-Time HTTP API and shared database. The static site is independent.
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet::Id
+    Description: Public subnet with an Internet Gateway route
+  PublicSubnetB:
+    Type: AWS::EC2::Subnet::Id
+    Description: Public subnet in a different Availability Zone
+  InstanceType:
+    Type: String
+    Default: t3.micro
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Default: vockey
+  InstanceProfileName:
+    Type: String
+    Default: LabInstanceProfile
+  AdminCidr:
+    Type: String
+    Default: ''
+    Description: Optional single administrator IPv4 address with /32. Empty disables SSH.
+    AllowedPattern: '^$|^([0-9]{1,3}[.]){3}[0-9]{1,3}/32$'
+  RepositoryUrl:
+    Type: String
+    Default: https://github.com/cs390f26/project-group-up-phase2.git
+    AllowedPattern: 'https://github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'
+  GitRef:
+    Type: String
+    Default: phase2-development
+    Description: Trusted branch name or full commit SHA containing the Phase 2 deployment files
+    AllowedPattern: '[A-Za-z0-9][A-Za-z0-9._/-]*'
+  TableName:
+    Type: String
+    Default: Events
+    AllowedPattern: '[a-zA-Z0-9_.-]{3,255}'
+  WebsiteOrigin:
+    Type: String
+    Description: Exact S3 website origin including scheme and no trailing slash
+    AllowedPattern: 'https?://[A-Za-z0-9][A-Za-z0-9.-]*'
+
+Conditions:
+  EnableSsh: !Not [!Equals [!Ref AdminCidr, '']]
+
+Resources:
+  # Each worker uses this same regional table. Deleting the stack deletes its data.
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    Properties:
+      TableName: !Ref TableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: eventId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: eventId
+          KeyType: HASH
+
+  # Only the load balancer accepts public HTTP. Instances need outbound
+  # internet access for packages, GitHub and the regional DynamoDB endpoint.
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Public HTTP for Find-a-Time
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Gunicorn and health checks from the ALB only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5001
+          ToPort: 5001
+          SourceSecurityGroupId: !GetAtt AlbSecurityGroup.GroupId
+
+  AdminSsh:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: EnableSsh
+    Properties:
+      GroupId: !GetAtt InstanceSecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref AdminCidr
+
+  ApiLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      Scheme: internet-facing
+      SecurityGroups: [!GetAtt AlbSecurityGroup.GroupId]
+      Subnets: [!Ref PublicSubnetA, !Ref PublicSubnetB]
+
+  ApiTargets:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      TargetType: instance
+      Protocol: HTTP
+      Port: 5001
+      HealthCheckPath: /health
+      HealthCheckProtocol: HTTP
+      HealthCheckIntervalSeconds: 15
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher:
+        HttpCode: '200'
+
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref ApiLoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref ApiTargets
+
+  # The EventsTable reference makes CloudFormation wait for table creation.
+  # Fetch once so the installer, systemd unit and source share one revision.
+  ApiLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: !Ref InstanceType
+        KeyName: !Ref KeyName
+        IamInstanceProfile:
+          Name: !Ref InstanceProfileName
+        MetadataOptions:
+          HttpTokens: required
+          HttpEndpoint: enabled
+        Monitoring:
+          Enabled: true
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            Groups: [!GetAtt InstanceSecurityGroup.GroupId]
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euo pipefail
+            trap 'echo "Bootstrap failed at line $LINENO" >&2' ERR
+            dnf install -y git
+            git init -q /opt/findatime
+            cd /opt/findatime
+            git fetch --depth=1 '${RepositoryUrl}' '${GitRef}'
+            git checkout --detach FETCH_HEAD
+            # Refuse older revisions whose installer starts a local database.
+            grep -qx '# Find-a-Time managed API installer' deploy/userdata.sh
+            export AWS_DEFAULT_REGION='${AWS::Region}'
+            export EVENTS_TABLE_NAME='${EventsTable}'
+            export CORS_ORIGINS='${WebsiteOrigin}'
+            exec /bin/bash deploy/userdata.sh
+
+  # Attach the target group only after its listener exists. Allow time for
+  # cloud-init before replacing instances that fail the database health check.
+  ApiFleet:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    DependsOn: HttpListener
+    UpdatePolicy:
+      AutoScalingRollingUpdate:
+        MinInstancesInService: 1
+        MaxBatchSize: 1
+        PauseTime: PT5M
+    Properties:
+      MinSize: '1'
+      DesiredCapacity: '1'
+      MaxSize: '3'
+      VPCZoneIdentifier: [!Ref PublicSubnetA, !Ref PublicSubnetB]
+      LaunchTemplate:
+        LaunchTemplateId: !Ref ApiLaunchTemplate
+        Version: !GetAtt ApiLaunchTemplate.LatestVersionNumber
+      TargetGroupARNs: [!Ref ApiTargets]
+      HealthCheckType: ELB
+      HealthCheckGracePeriod: 300
+      DefaultInstanceWarmup: 300
+      Tags:
+        - Key: Name
+          Value: !Sub '${AWS::StackName}-api'
+          PropagateAtLaunch: true
+
+  CpuTracking:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref ApiFleet
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+        TargetValue: 50
+
+Outputs:
+  AlbDnsName:
+    Value: !GetAtt ApiLoadBalancer.DNSName
+  ApiBaseUrl:
+    Value: !Sub 'http://${ApiLoadBalancer.DNSName}'
+  AutoScalingGroupName:
+    Value: !Ref ApiFleet
+  TargetGroupArn:
+    Value: !Ref ApiTargets
+  DynamoDbTableName:
+    Value: !Ref EventsTable
