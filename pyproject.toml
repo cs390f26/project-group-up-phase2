@@ -9,6 +9,7 @@ description = "A scheduling poll app for finding a meeting time"
 requires-python = ">=3.10"
 dependencies = [
     "flask",
+    "flask-cors",
     "boto3",
     "gunicorn",
 ]

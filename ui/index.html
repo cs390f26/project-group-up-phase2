@@ -106,12 +106,13 @@
       <h1>Find a Time</h1>
       <p class="subtitle">Propose a plan. Cast your availability. See the results.</p>
     </div>
-    <a href="/create" class="btn">Create event</a>
+    <a href="create_event.html" class="btn">Create event</a>
   </header>
 
   <div class="card" id="event-list"></div>
   <p class="event-meta" id="list-status" hidden></p>
 
+<script src="config.js"></script>
 <script>
 // Load the events from the API (GET /events) and build one row per event.
 const list = document.getElementById("event-list");
@@ -124,7 +125,7 @@ function responsesLabel(n) {
 async function loadEvents() {
   let data;
   try {
-    const response = await fetch("/events");
+    const response = await fetch(DEPLOY_URL + "/events");
     if (!response.ok) throw new Error();
     data = await response.json();
   } catch (e) {
@@ -156,8 +157,8 @@ async function loadEvents() {
     const meta = event.notes ? event.notes + "  ·  " : "";
     row.querySelector(".event-meta").textContent = meta + responsesLabel(event.attendeeCount);
     const links = row.querySelectorAll("a");
-    links[0].href = "/respond?id=" + encodeURIComponent(event.id);
-    links[1].href = "/results?id=" + encodeURIComponent(event.id);
+    links[0].href = "respond.html?id=" + encodeURIComponent(event.id);
+    links[1].href = "results.html?id=" + encodeURIComponent(event.id);
     list.appendChild(row);
   }
 }

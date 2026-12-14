@@ -1,13 +1,13 @@
 import sys
 import boto3
 from botocore.exceptions import ClientError
-from findatime.settings import ensure_settings
+from findatime.settings import local_settings
 
 
 def main() -> None:
     """Provision the DynamoDB table for Find-a-Time events."""
     try:
-        settings = ensure_settings()
+        settings = local_settings()
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
         sys.exit(1)

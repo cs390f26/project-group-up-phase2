@@ -153,33 +153,17 @@ class FindATimeApp:
         if not set(selected_slot_ids).issubset(valid_slot_ids):
             raise ValidationError("Selected time slot does not exist for this event.")
 
-        updated_slots = []
-        for slot in event.slots:
-            slot_copy = dict(slot)
-            attendees = list(slot_copy.get("attendees", []))
-            tally = slot_copy.get("tally", 0)
-
-            if slot_copy["slotId"] in selected_slot_ids:
-                attendees.append(responder_name)
-                tally += 1
-
-            slot_copy["attendees"] = attendees
-            slot_copy["tally"] = tally
-            updated_slots.append(slot_copy)
-
-        updated_event = EventData(
-            event_id=event.event_id,
-            created_at=event.created_at,
-            title=event.title,
-            notes=event.notes,
-            slots=updated_slots
-        )
-
+        # Visit each stored slot once, even if the request repeats an ID.
+        indexes = [
+            i for i, slot in enumerate(event.slots) if slot["slotId"] in selected_slot_ids
+        ]
         try:
-            self._store.update_event(updated_event)
+            updated_event = self._store.record_response(event_id, responder_name, indexes)
         except DatabaseUnavailableError as exc:
             raise ServiceUnavailableError("Service unavailable: database unreachable") from exc
 
+        if updated_event is None:
+            raise NotFoundError(f"Event {event_id!r} not found.")
         return extract_event_results(updated_event)
 
     def list_events(self) -> list[EventSummary]:
