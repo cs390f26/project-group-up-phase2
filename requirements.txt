@@ -1,6 +1,5 @@
 flask
 flask-cors
-pytest
-moto[dynamodb]
 boto3
 gunicorn
+pytest
