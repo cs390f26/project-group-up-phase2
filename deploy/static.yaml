@@ -1,0 +1,46 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Find-a-Time static website. An S3 bucket that serves the pages in ui/.
+  Deployed separately from the API and database stack.
+
+Parameters:
+  BucketName:
+    Type: String
+    Default: find-a-time-static-cloud390
+    Description: Globally unique bucket name.
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$"
+    ConstraintDescription: 3-63 lowercase letters, numbers or hyphens.
+
+Resources:
+  WebsiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Ref BucketName
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+      WebsiteConfiguration:
+        IndexDocument: index.html
+
+  WebsiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebsiteBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: PublicReadGetObject
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub "${WebsiteBucket.Arn}/*"
+
+Outputs:
+  BucketName:
+    Description: Name of the website bucket.
+    Value: !Ref WebsiteBucket
+  WebsiteURL:
+    Description: Website endpoint. Also the origin the API allows for CORS.
+    Value: !GetAtt WebsiteBucket.WebsiteURL
