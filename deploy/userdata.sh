@@ -12,7 +12,8 @@ dnf install -y python3.11 python3.11-pip
 
 python3.11 -m venv .venv
 .venv/bin/pip install --upgrade pip
-.venv/bin/pip install .
+.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -e .
 
 cat > /etc/findatime.env <<ENV
 APP_ENV=production

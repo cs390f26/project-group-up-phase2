@@ -7,12 +7,6 @@ name = "find-a-time"
 version = "0.1.0"
 description = "A scheduling poll app for finding a meeting time"
 requires-python = ">=3.10"
-dependencies = [
-    "flask",
-    "flask-cors",
-    "boto3",
-    "gunicorn",
-]
 
 [tool.setuptools.packages.find]
 where = ["src"]
