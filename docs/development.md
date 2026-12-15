@@ -24,7 +24,7 @@ browser (static pages on port 8080)  -->  Flask app (port 5001)  -->  DynamoDB L
 python3 -m venv .venv
 source .venv/bin/activate
 
-# Install the libraries we use (Flask, boto3, gunicorn, pytest, moto)
+# Install the libraries we use (Flask, flask-cors, boto3, gunicorn, pytest)
 pip install -r requirements.txt
 
 # Install our own code as a package in "editable" mode (-e), so changes
@@ -63,11 +63,7 @@ Leave this terminal open; it listens on port 8000. Stop it with **Ctrl+C**.
 source .venv/bin/activate
 
 # boto3 requires credentials even though DynamoDB Local ignores them, so set placeholders
-export APP_ENV=development
-export DYNAMODB_ENDPOINT_URL=http://localhost:8000
-export AWS_DEFAULT_REGION=us-east-1 EVENTS_TABLE_NAME=Events
 export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local
-unset AWS_SESSION_TOKEN CORS_ORIGINS
 
 python scripts/create_table.py     # creates the "Events" table (safe to run again)
 python scripts/seed_data.py        # loads the 4 sample events from scripts/sample_data.json
@@ -113,10 +109,8 @@ In a separate shell from the application run
 
 ```bash
 source .venv/bin/activate
-export APP_ENV=development DYNAMODB_ENDPOINT_URL=http://127.0.0.1:18743
-export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local AWS_EC2_METADATA_DISABLED=true
-export AWS_DEFAULT_REGION=us-east-1 EVENTS_TABLE_NAME=Events
-unset AWS_SESSION_TOKEN CORS_ORIGINS
+export DYNAMODB_ENDPOINT_URL=http://127.0.0.1:18743
+export AWS_ACCESS_KEY_ID=local AWS_SECRET_ACCESS_KEY=local
 python scripts/create_table.py
 python -m pytest
 ```
@@ -126,7 +120,9 @@ server started before running tests. Stop it with Ctrl+C to discard test data.
 
 ## Configuration
 
-Set these variables before starting the process. Restart after changing them.
+The defaults below already fit local development, so locally you only set the
+placeholder credentials (and the endpoint for tests). Set variables before starting
+the process. Restart after changing them.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -142,7 +138,8 @@ Amazon DynamoDB endpoint and ignores SDK endpoint overrides. Use a clean
 environment without local dummy credentials. Boto3 uses its standard credential
 chain, which can obtain temporary credentials from the EC2 IAM instance profile.
 The instance needs access to describe the table for `/health`, scan and read
-events, create events and update responses. Provision the table separately.
+events, create events and update responses. On AWS, `deploy/deploy.sh` creates
+the table and sets these variables (see [deploy.md](deploy.md)).
 The same Python source runs in both environments.
 
 ## Project layout
@@ -157,5 +154,5 @@ src/findatime/
 ui/               Static pages and API configuration
 scripts/          create_table.py, seed_data.py, sample_data.json
 tests/            pytest tests
-deploy/           EC2 user data script and systemd service files
+deploy/           CloudFormation templates, deploy and teardown scripts, instance setup
 ```

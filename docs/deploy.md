@@ -1,176 +1,112 @@
-# Phase 2 API deployment
+# Deployment
 
-**Pending** — AWS deployment, static website publication and load testing.
-The following commands are for a future authorized lab session. Run them from
-the Phase 2 repository root in Bash with AWS CLI v2 and an active Learner Lab
-session. Local development still follows [development.md](development.md).
+Find-a-Time runs on AWS as two CloudFormation stacks. One script creates both and
+one script deletes both. Local development is in [development.md](development.md).
 
-```text
-Browser -> public ALB on HTTP 80 -> Gunicorn on TCP 5001 -> regional DynamoDB
+```
+browser → S3 website (pages)
+browser → load balancer :80 → EC2 instances :5001 (1 to 3) → DynamoDB
 ```
 
-The [template](../deploy/cloudformation.yaml) owns the API and database.
-The website bucket is independent. This stack never creates or deletes it.
-Once the API is healthy, a later step will configure the UI with the API URL,
-publish ui/ separately to S3, verify browser CORS, and load-test scaling.
-Use HTTP only for non-sensitive lab data. An HTTPS page cannot normally call
-this HTTP API because browsers block mixed content.
+| Stack | Template | Creates |
+| --- | --- | --- |
+| `find-a-time-static` | `deploy/static.yaml` | S3 bucket with website hosting and a public read-only policy |
+| `find-a-time-api` | `deploy/cloudformation.yaml` | `Events` table, security groups, launch template, target group, load balancer, Auto Scaling group (1 to 3) and a CPU scaling policy |
 
-## Prerequisites and parameters
+## Before you start
 
-- Use a lab-approved region, an existing VPC with DNS enabled and two public
-  subnets in different Availability Zones. Use /27 or larger subnets with at
-  least eight free addresses each. Both need an active 0.0.0.0/0 route to an
-  attached Internet Gateway. Check network ACLs allow HTTP, API traffic,
-  outbound HTTPS and return traffic on ephemeral ports. The launch template
-  assigns public IPv4 addresses even if the subnet default is off. Default
-  security group egress allows package downloads, GitHub, PyPI and DynamoDB.
-- Confirm the lab allows CloudFormation, EC2, Auto Scaling, ALB, CloudWatch,
-  SSM public parameter reads, DynamoDB and passing the existing profile role.
-  The role needs DescribeTable, GetItem, Scan, PutItem and UpdateItem on the
-  selected table. Check service-linked roles and lab quotas if creation fails.
-  No IAM resources are defined here.
-- Publish and review the Phase 2 revision before launch. It must be publicly
-  readable without a token and include the managed installer and service.
-  The selected code runs during root provisioning. Use a trusted full SHA
-  for consistent scaling. The Step 4 revision alone lacks this installer.
-- Choose an unused table name. CloudFormation cannot adopt an existing Events
-  table through this deployment. Plan the exact S3 website origin in advance.
+- AWS CLI v2, and an active Learner Lab session.
+- Copy the credentials from **AWS Details** into `~/.aws/credentials`.
+  Check them with `aws sts get-caller-identity`.
+- The branch you deploy must be pushed to GitHub. Instances clone it when they start.
 
-| Parameter | Value |
-| --- | --- |
-| VpcId | Required existing VPC |
-| PublicSubnetA, PublicSubnetB | Required public subnets as described above |
-| WebsiteOrigin | Required scheme and hostname only, no path or trailing slash |
-| InstanceType | t3.micro, use a lab-approved x86_64 type |
-| AmiId | SSM parameter name, default /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 |
-| KeyName | Existing regional key pair, default vockey |
-| InstanceProfileName | Existing profile name, default LabInstanceProfile |
-| AdminCidr | Empty disables SSH. Optional administrator IPv4 address with /32 |
-| RepositoryUrl | https://github.com/cs390f26/project-group-up-phase2.git |
-| GitRef | phase2-development or full commit SHA |
-| TableName | Events |
+## Deploy
 
-## Identify the VPC and verify routing
+From the repository root:
 
 ```bash
-export AWS_DEFAULT_REGION=us-east-1
-STACK=findatime-api
-aws sts get-caller-identity
-aws ec2 describe-vpcs --query 'Vpcs[].[VpcId,CidrBlock,IsDefault]' --output table
-read -rp 'VPC ID: ' VPC
-aws ec2 describe-vpc-attribute --vpc-id "$VPC" --attribute enableDnsSupport
-aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC" \
-  --query 'Subnets[].[SubnetId,AvailabilityZone,CidrBlock,AvailableIpAddressCount]' --output table
-aws ec2 describe-route-tables --filters "Name=vpc-id,Values=$VPC" \
-  --query 'RouteTables[].{ID:RouteTableId,Associations:Associations[].[SubnetId,Main],Routes:Routes[].[DestinationCidrBlock,GatewayId,State]}'
-aws ec2 describe-internet-gateways --filters "Name=attachment.vpc-id,Values=$VPC"
-aws ec2 describe-key-pairs --key-names vockey
-aws iam get-instance-profile --instance-profile-name LabInstanceProfile
+./deploy/deploy.sh                       # deploys the main branch
+./deploy/deploy.sh phase2-development    # or any other branch
 ```
 
-Match each subnet to its explicit route table or the VPC main table if there
-is no explicit association. Check for an active default route to the attached
-igw before selecting the subnets. Public IP assignment alone is insufficient.
+The script:
 
-## Deploy the API and database
+1. Creates the website stack and reads the bucket name and website URL.
+2. Finds the default VPC and its default subnets in us-east-1a and us-east-1b.
+3. Creates the API stack. The website URL is passed in for CORS.
+4. Uploads `ui/` to the bucket, then writes `config.js` with the load balancer address.
 
-Run after the selected commit is available on public GitHub. Verify the local
-checkout is clean and matches the published revision. The command uses the
-template defaults for the repository, profile, AMI, key pair and instance type.
+It prints the website URL and the API URL. New instances need a few minutes to install
+before the load balancer marks them healthy. Running the script again is safe.
+Unchanged stacks are skipped.
+
+Keep the terminal open until the script finishes. Stopping it early leaves the pages
+without `config.js`.
+
+## Check it
 
 ```bash
-read -rp 'First public subnet ID: ' SUBNET_A
-read -rp 'Second public subnet ID: ' SUBNET_B
-read -rp 'S3 website origin including http://: ' ORIGIN
-REF=$(git rev-parse HEAD)
-aws cloudformation deploy \
-  --stack-name "$STACK" \
-  --template-file deploy/cloudformation.yaml \
-  --parameter-overrides VpcId="$VPC" PublicSubnetA="$SUBNET_A" \
-    PublicSubnetB="$SUBNET_B" WebsiteOrigin="$ORIGIN" GitRef="$REF" TableName=Events
+curl http://<load balancer>/health      # {"status":"ok"}
+curl http://<load balancer>/events
 ```
 
-For optional SSH, append AdminCidr with your own public IPv4 /32 to the
-parameter overrides. Keep the matching key outside the repository.
-A changed GitRef produces a launch template version and rolling replacement.
-Moving a branch without changing a parameter does not trigger an update.
+- EC2 → Target Groups → `find-a-time-target-group` → Targets shows the healthy instances.
+- Open the website URL and create an event.
 
-## Inspect outputs and verify readiness
+## What runs on each instance
 
-Stack completion alone does not prove that cloud-init finished. Allow several
-minutes and check both the targets and the API.
+The launch template clones the branch into `/opt/findatime`, exports the region, table
+name and CORS origin, then runs `deploy/userdata.sh`. That script:
+
+1. Installs Python 3.11 and creates a virtual environment.
+2. Installs `requirements.txt` and the `findatime` package.
+3. Writes `/etc/findatime.env` with `APP_ENV=production`.
+4. Creates the `findatime` system user.
+5. Installs and starts `deploy/findatime.service`: gunicorn with 4 workers on port 5001.
+
+Startup output is in `/var/log/cloud-init-output.log`. Service logs:
 
 ```bash
-aws cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].Outputs' --output table
-stack_output() {
-  aws cloudformation describe-stacks --stack-name "$STACK" \
-    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" --output text
-}
-API=$(stack_output ApiBaseUrl)
-ASG=$(stack_output AutoScalingGroupName)
-TG=$(stack_output TargetGroupArn)
-echo "$API"
-ALB=$(aws cloudformation describe-stack-resource --stack-name "$STACK" \
-  --logical-resource-id ApiLoadBalancer --query StackResourceDetail.PhysicalResourceId --output text)
-aws elbv2 describe-load-balancers --load-balancer-arns "$ALB"
-aws elbv2 describe-listeners --load-balancer-arn "$ALB"
-aws elbv2 describe-target-health --target-group-arn "$TG"
-aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG"
-aws autoscaling describe-policies --auto-scaling-group-name "$ASG"
-curl -i -H "Origin: $ORIGIN" "$API/health"
+journalctl -u findatime
 ```
 
-Expect healthy targets, HTTP 200, `{"status":"ok"}` and the configured origin
-in Access-Control-Allow-Origin. The endpoint checks DynamoDB table status.
-The group starts with one instance, scales from one to three at 50% average
-CPU and uses detailed monitoring. Warm-up and ELB health grace are each 300
-seconds. One instance provides no redundancy during a failure.
-
-## Diagnose startup
+SSH uses the Learner Lab key:
 
 ```bash
-aws cloudformation describe-stack-events --stack-name "$STACK" --max-items 25
-aws autoscaling describe-scaling-activities --auto-scaling-group-name "$ASG" --max-items 10
-aws ec2 describe-instances --filters "Name=tag:aws:autoscaling:groupName,Values=$ASG" \
-  --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress,State.Name]' --output table
-read -rp 'Instance ID: ' INSTANCE
-aws ec2 get-console-output --instance-id "$INSTANCE" --latest --query Output --output text
+ssh -i labsuser.pem ec2-user@<instance public IP>
 ```
 
-Use Session Manager if the lab profile permits it, or SSH as ec2-user if
-AdminCidr was enabled. On the instance run
+## Auto Scaling
+
+The group keeps 1 to 3 instances across two Availability Zones. A target tracking policy
+keeps average CPU near 50%. AWS creates two CloudWatch alarms for it:
+
+- **AlarmHigh**: CPU above 50% for about 3 minutes adds an instance.
+- **AlarmLow**: low CPU for about 15 minutes removes one.
+
+To test it, send steady traffic to the API, for example:
 
 ```bash
-sudo cloud-init status --long
-sudo tail -n 120 /var/log/cloud-init-output.log
-sudo systemctl status findatime.service --no-pager
-sudo journalctl -u findatime.service -b -n 100 --no-pager
-curl -i http://127.0.0.1:5001/health
+hey -c 50 -z 30m "http://<load balancer>/events"
 ```
 
-The template installs Git and checks out GitRef once under /opt/findatime.
-It checks the managed installer marker before executing the checkout's
-[userdata.sh](../deploy/userdata.sh). This avoids duplicating the installer
-and prevents running the old monolith script. Keep the marker in place.
-The script installs Python 3.11 and the project from pyproject.toml in a
-virtual environment, writes /etc/findatime.env and starts two non-root
-Gunicorn workers. All instances receive APP_ENV=production, AWS_DEFAULT_REGION,
-EVENTS_TABLE_NAME and CORS_ORIGINS. CloudFormation creates the table first.
-No instance seeds data or starts a local database or website.
-
-For download failures check public repository visibility, revision, DNS,
-routes and outbound connectivity. For worker failures check the journal,
-profile permissions, table name and region. If local health succeeds but
-targets fail, check the ALB security group source, TCP 5001 and subnet ACLs.
+Watch the alarms in CloudWatch and the Activity tab of the Auto Scaling group.
+Stop `hey` to let the group scale back in.
 
 ## Tear down
 
-**Deleting this stack permanently deletes its DynamoDB table and all event
-data.** Save any needed data first. Verify the account, region and stack.
-The independent S3 website remains and may continue incurring charges.
-
 ```bash
-aws cloudformation delete-stack --stack-name "$STACK"
-aws cloudformation wait stack-delete-complete --stack-name "$STACK"
+./deploy/teardown.sh
 ```
+
+The script deletes the API stack, empties the bucket, deletes the website stack and
+waits until both are gone. Deleting the API stack also deletes the `Events` table and
+its data.
+
+## Learner Lab notes
+
+- When a session ends, instances stop. They start again with the next session, and the
+  load balancer address stays the same.
+- If the session ends while a stack is being created, the stack can end in
+  `ROLLBACK_FAILED`. Run `./deploy/teardown.sh`, then deploy again.
+- `ExpiredToken` or `InvalidClientTokenId` means the credentials changed. Copy them again.
