@@ -17,26 +17,26 @@ best time.
 ## Architecture
 
 ```
-browser (ui/) → Flask (app.py) → business logic (app_logic.py) → storage (db.py) → DynamoDB Local
+browser (pages from S3) → load balancer → Flask API on EC2 (1 to 3) → Amazon DynamoDB
 ```
 
-- **Flask layer** (`app.py`): JSON API and health endpoint
+- **Pages** (`ui/`): static files in an S3 bucket. `config.js` holds the API address.
+- **Flask layer** (`app.py`): JSON API, CORS and health endpoint
 - **Business layer** (`app_logic.py`): validation and rules
 - **Database layer** (`db.py`, `event_types.py`): reads and writes DynamoDB
 
-In production, gunicorn and DynamoDB Local run on a single EC2 instance under systemd.
+On AWS, gunicorn runs the API on each instance in an Auto Scaling group behind an
+Application Load Balancer. The instances reach DynamoDB through their instance role.
+Locally, the same code uses DynamoDB Local. See [architecture](docs/architecture.md).
 
 ## Tech stack
 
-Python 3.11 · Flask · boto3 · DynamoDB Local · gunicorn · systemd · pytest · GitHub Actions
+Python 3.11 · Flask · flask-cors · boto3 · gunicorn · Amazon DynamoDB · S3 ·
+CloudFormation · EC2 Auto Scaling · pytest · GitHub Actions
 
 ## Docs
 
+- [Architecture](docs/architecture.md): client side, server side and the layers
 - [Development setup](docs/development.md): run it on your own computer
-- [Deployment](docs/deploy.md): launch it on EC2 with `deploy/userdata.sh`
+- [Deployment](docs/deploy.md): deploy to AWS with `deploy/deploy.sh`
 - [Team process](docs/process.md)
-
-## Repos
-
-- `find-a-time-specs`: use cases, mockups, API spec, schema, sample data
-- `find-a-time-monolith` (this repo): the implementation
